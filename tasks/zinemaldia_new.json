@@ -1,0 +1,25 @@
+{
+  "name": "zinemaldia_new",
+  "description": "Zinemaldia films: Find on Wikidata, incl. OpenRefine API modality",
+  "wikibase": "ehkultura.wikibase.cloud",
+  "default_or_language": "eu",
+  "default_or_type": "Q11424",
+  "wikidata_properties": [
+    {
+      "property": "P57",
+      "label": "director"
+    },
+    {
+      "property": "P495",
+      "label": "country_of_origin"
+    },
+    {
+      "property": "P272",
+      "label": "production_company"
+    },
+    {
+      "property": "P915",
+      "label": "filming_location"
+    }
+  ]
+}

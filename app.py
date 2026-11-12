@@ -126,20 +126,25 @@ def load_task(name: str) -> dict:
     meta["query"] = query_path.read_text(encoding="utf-8-sig")
     meta.setdefault("name", name)
     meta.setdefault("description", "")
-    meta.setdefault("default_search_language", "en")
     meta.setdefault("wikidata_properties", [])
+    meta.setdefault("default_or_language", "en")
+    meta.setdefault("default_or_type", "Q5")
     return meta
 
 
-def save_task(name: str, query: str, description: str, wikibase_name:str, properties: list[dict]):
+def save_task(name: str, query: str, description: str, wikibase_name: str,
+              properties: list[dict],
+              default_or_language: str = "eu",
+              default_or_type: str = ""):
     safe = re.sub(r"[^A-Za-z0-9_\-]", "_", name).strip("_") or "task"
-    # strip BOM, normalise newlines, ensure trailing newline
     clean_query = query.lstrip("\ufeff").replace("\r\n", "\n").rstrip() + "\n"
     (TASKS_DIR / f"{safe}.rq").write_text(clean_query, encoding="utf-8")
     meta = {
         "name": safe,
         "description": description,
         "wikibase": wikibase_name,
+        "default_or_language": default_or_language or "eu",
+        "default_or_type": default_or_type,
         "wikidata_properties": properties,
     }
     (TASKS_DIR / f"{safe}.json").write_text(
@@ -150,87 +155,87 @@ def save_task(name: str, query: str, description: str, wikibase_name:str, proper
 # ---------------------------------------------------------------------------
 # Candidate retrieval
 # ---------------------------------------------------------------------------
-def search_wikidata(querystring: str, language: str = "eu", limit: int = 20):
-    params = {
-        "action": "wbsearchentities",
-        "search": querystring,
-        "language": language,
-        "uselang": language,          # label/description shown in that language
-        "limit": limit,
-        "format": "json",
-    }
-    response = requests.get(WIKIDATA_API, params=params, headers=HEADERS, timeout=10)
-    time.sleep(1)
-    content = json.loads(response.content.decode("utf-8"))
-    return [res["id"] for res in content.get("search", [])]
-
-
-def get_matching_candidates(querystring: str, language: str = "eu",
-                            extra_properties: list[dict] | None = None,
-                            source_classes: str = ""):
-    qids = search_wikidata(querystring, language=language)
-    if not qids:
-        return []
-
-    extra_properties = extra_properties or []
-    values_string = "VALUES ?item { wd:" + " wd:".join(qids) + " }"
-    time.sleep(1)
-
-    label_langs = f"{language},eu,es,en,mul"
-    valid_props = [e for e in extra_properties
-                   if re.fullmatch(r"P\d+", e.get("property", ""))]
-
-    select_extras = ""
-    group_extras = ""
-    triple_extras = ""
-    select_vars = ""
-    for entry in valid_props:
-        pid = entry["property"]
-        select_extras += f"(GROUP_CONCAT(DISTINCT ?x_{pid}Label; SEPARATOR = \", \") AS ?x_{pid}) "
-        group_extras += f"?x_{pid} "
-        triple_extras += f"OPTIONAL {{ ?item wdt:{pid} ?x_{pid}. }}\n"
-        select_vars += f" ?x_{pid} ?x_{pid}Label"
-
-    query = (
-        "SELECT ?item ?itemLabel ?itemDescription ?placeLabel "
-        "(GROUP_CONCAT(DISTINCT ?classLabel; SEPARATOR = \", \") AS ?classes) "
-        "(GROUP_CONCAT(DISTINCT ?subcOfLabel; SEPARATOR = \", \") AS ?subclassOf) "
-        "(GROUP_CONCAT(DISTINCT ?pOfLabel; SEPARATOR = \", \") AS ?partOf) "
-        "(SAMPLE(?img) AS ?image) "
-        + select_extras
-        + "WHERE {\n"
-        + values_string
-        + """
-        {
-            SELECT ?item ?itemLabel ?itemDescription ?class ?classLabel
-                   ?subcOfLabel ?pOfLabel ?placeLabel ?img
-        """
-        + select_vars
-        + """
-            WHERE {
-              ?item wdt:P31 ?class.
-              OPTIONAL { ?item wdt:P279 ?subcOf. }
-              OPTIONAL { ?item wdt:P361 ?pOf. }
-              OPTIONAL { ?item wdt:P131 ?place. }
-              OPTIONAL { ?item wdt:P18 ?img. }
-        """
-        + triple_extras
-        + f'      SERVICE wikibase:label {{ bd:serviceParam wikibase:language "{label_langs}". }}\n'
-        + """
-            }
-          }
-        }
-        GROUP BY ?item ?itemLabel ?itemDescription ?placeLabel ?image
-                 ?classes ?subclassOf ?partOf
-        """
-        + group_extras
-    )
-
-    raw = flatten_bindings(run_sparql(WIKIDATA_SPARQL, query))
-
-    prop_keys = [f"x_{e['property']}" for e in valid_props]
-    return _conflate_and_rank(raw, source_classes=source_classes,
-                              prop_keys=prop_keys, mode="label")
+# def search_wikidata(querystring: str, language: str = "eu", limit: int = 20):
+#     params = {
+#         "action": "wbsearchentities",
+#         "search": querystring,
+#         "language": language,
+#         "uselang": language,          # label/description shown in that language
+#         "limit": limit,
+#         "format": "json",
+#     }
+#     response = requests.get(WIKIDATA_API, params=params, headers=HEADERS, timeout=10)
+#     time.sleep(1)
+#     content = json.loads(response.content.decode("utf-8"))
+#     return [res["id"] for res in content.get("search", [])]
+#
+#
+# def get_matching_candidates(querystring: str, language: str = "eu",
+#                             extra_properties: list[dict] | None = None,
+#                             source_classes: str = ""):
+#     qids = search_wikidata(querystring, language=language)
+#     if not qids:
+#         return []
+#
+#     extra_properties = extra_properties or []
+#     values_string = "VALUES ?item { wd:" + " wd:".join(qids) + " }"
+#     time.sleep(1)
+#
+#     label_langs = f"{language},eu,es,en,mul"
+#     valid_props = [e for e in extra_properties
+#                    if re.fullmatch(r"P\d+", e.get("property", ""))]
+#
+#     select_extras = ""
+#     group_extras = ""
+#     triple_extras = ""
+#     select_vars = ""
+#     for entry in valid_props:
+#         pid = entry["property"]
+#         select_extras += f"(GROUP_CONCAT(DISTINCT ?x_{pid}Label; SEPARATOR = \", \") AS ?x_{pid}) "
+#         group_extras += f"?x_{pid} "
+#         triple_extras += f"OPTIONAL {{ ?item wdt:{pid} ?x_{pid}. }}\n"
+#         select_vars += f" ?x_{pid} ?x_{pid}Label"
+#
+#     query = (
+#         "SELECT ?item ?itemLabel ?itemDescription ?placeLabel "
+#         "(GROUP_CONCAT(DISTINCT ?classLabel; SEPARATOR = \", \") AS ?classes) "
+#         "(GROUP_CONCAT(DISTINCT ?subcOfLabel; SEPARATOR = \", \") AS ?subclassOf) "
+#         "(GROUP_CONCAT(DISTINCT ?pOfLabel; SEPARATOR = \", \") AS ?partOf) "
+#         "(SAMPLE(?img) AS ?image) "
+#         + select_extras
+#         + "WHERE {\n"
+#         + values_string
+#         + """
+#         {
+#             SELECT ?item ?itemLabel ?itemDescription ?class ?classLabel
+#                    ?subcOfLabel ?pOfLabel ?placeLabel ?img
+#         """
+#         + select_vars
+#         + """
+#             WHERE {
+#               ?item wdt:P31 ?class.
+#               OPTIONAL { ?item wdt:P279 ?subcOf. }
+#               OPTIONAL { ?item wdt:P361 ?pOf. }
+#               OPTIONAL { ?item wdt:P131 ?place. }
+#               OPTIONAL { ?item wdt:P18 ?img. }
+#         """
+#         + triple_extras
+#         + f'      SERVICE wikibase:label {{ bd:serviceParam wikibase:language "{label_langs}". }}\n'
+#         + """
+#             }
+#           }
+#         }
+#         GROUP BY ?item ?itemLabel ?itemDescription ?placeLabel ?image
+#                  ?classes ?subclassOf ?partOf
+#         """
+#         + group_extras
+#     )
+#
+#     raw = flatten_bindings(run_sparql(WIKIDATA_SPARQL, query))
+#
+#     prop_keys = [f"x_{e['property']}" for e in valid_props]
+#     return _conflate_and_rank(raw, source_classes=source_classes,
+#                               prop_keys=prop_keys, mode="label")
 
 def get_candidates_by_coordinates(point_wkt: str,
                                   language: str = "eu",
@@ -303,6 +308,115 @@ GROUP BY ?item ?itemLabel ?itemDescription ?placeLabel ?image
                               prop_keys=prop_keys,
                               mode="geo",
                               source_label=source_label)
+
+def get_candidates_by_openrefine(querystring: str,
+                                 language: str = "eu",
+                                 type_qid: str = "",
+                                 limit: int = 10,
+                                 extra_properties: list[dict] | None = None,
+                                 source_classes: str = ""):
+    """Fetch candidates via the OpenRefine Wikidata reconciliation API.
+
+    The service returns ranked QIDs; we then enrich them through the same
+    SPARQL block used by the other modes so that the template does not need
+    to change.
+    """
+    if not querystring:
+        return []
+
+    # The OpenRefine endpoint expects the language in the path, e.g. /eu/api.
+    lang = language if re.fullmatch(r"[a-z]{2,3}", language or "") else "eu"
+    endpoint = f"https://openrefine-wikidata.toolforge.org/{lang}/api"
+
+    # Build the reconciliation query. The service accepts a JSON body with a
+    # single "query" object (the simple form documented for interactive use).
+    payload = {"query": querystring, "limit": limit}
+    if type_qid and re.fullmatch(r"Q\d+", type_qid):
+        payload["type"] = type_qid
+
+    try:
+        response = requests.get(
+            endpoint,
+            params=payload,
+            headers=HEADERS,
+            timeout=15,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except Exception:  # noqa: BLE001
+        return []
+
+    # The simple form returns {"result": [{"id": "Q…", "name": …, "score": …}, …]}
+    # The batched form returns {"q0": {"result": [...]}, …}; handle both.
+    results = data.get("result")
+    if results is None:
+        # batched form — take the first (and only) query
+        first = next(iter(data.values()), {})
+        results = first.get("result", []) if isinstance(first, dict) else []
+
+    qids = [r.get("id") for r in results if re.fullmatch(r"Q\d+", str(r.get("id", "")))]
+    if not qids:
+        return []
+
+    # Enrich with the same SPARQL block as the other modes.
+    extra_properties = extra_properties or []
+    values_string = "VALUES ?item { wd:" + " wd:".join(qids) + " }"
+    time.sleep(1)
+
+    label_langs = f"{language},eu,es,en,mul"
+    valid_props = [e for e in extra_properties
+                   if re.fullmatch(r"P\d+", e.get("property", ""))]
+
+    select_extras = ""
+    group_extras = ""
+    triple_extras = ""
+    select_vars = ""
+    for entry in valid_props:
+        pid = entry["property"]
+        select_extras += f"(GROUP_CONCAT(DISTINCT ?x_{pid}Label; SEPARATOR = \", \") AS ?x_{pid}) "
+        group_extras += f"?x_{pid} "
+        triple_extras += f"OPTIONAL {{ ?item wdt:{pid} ?x_{pid}. }}\n"
+        select_vars += f" ?x_{pid} ?x_{pid}Label"
+
+    query = (
+        "SELECT ?item ?itemLabel ?itemDescription ?placeLabel "
+        "(GROUP_CONCAT(DISTINCT ?classLabel; SEPARATOR = \", \") AS ?classes) "
+        "(GROUP_CONCAT(DISTINCT ?subcOfLabel; SEPARATOR = \", \") AS ?subclassOf) "
+        "(GROUP_CONCAT(DISTINCT ?pOfLabel; SEPARATOR = \", \") AS ?partOf) "
+        "(SAMPLE(?img) AS ?image) "
+        + select_extras
+        + "WHERE {\n"
+        + values_string
+        + """
+        {
+            SELECT ?item ?itemLabel ?itemDescription ?class ?classLabel
+                   ?subcOfLabel ?pOfLabel ?placeLabel ?img
+        """
+        + select_vars
+        + """
+            WHERE {
+              ?item wdt:P31 ?class.
+              OPTIONAL { ?item wdt:P279 ?subcOf. }
+              OPTIONAL { ?item wdt:P361 ?pOf. }
+              OPTIONAL { ?item wdt:P131 ?place. }
+              OPTIONAL { ?item wdt:P18 ?img. }
+        """
+        + triple_extras
+        + f'      SERVICE wikibase:label {{ bd:serviceParam wikibase:language "{label_langs}". }}\n'
+        + """
+            }
+          }
+        }
+        GROUP BY ?item ?itemLabel ?itemDescription ?placeLabel ?image
+                 ?classes ?subclassOf ?partOf
+        """
+        + group_extras
+    )
+
+    raw = flatten_bindings(run_sparql(WIKIDATA_SPARQL, query))
+    prop_keys = [f"x_{e['property']}" for e in valid_props]
+    return _conflate_and_rank(raw, source_classes=source_classes,
+                              prop_keys=prop_keys, mode="label")
 
 def flatten_bindings(bindings):
     """Turn SPARQL bindings into simple dicts keyed by variable name."""
@@ -479,6 +593,8 @@ def task_new():
         description = request.form.get("description", "").strip()
         wikibase_name = request.form.get("wikibase_name", "").strip()
         default_search_language = request.form.get("default_search_language", "").strip()
+        default_or_language = request.form.get("default_or_language", "eu").strip() or "eu"
+        default_or_type = request.form.get("default_or_type", "").strip()
         query = request.form.get("query", "").strip()
         # properties come as parallel lists from the form
         prop_ids = request.form.getlist("prop_id")
@@ -492,9 +608,11 @@ def task_new():
             return render_template(
                 "task_form.html",
                 error="Name and query are required.",
-                name=name, description=description, wikibase_name =wikibase_name, default_search_language=default_search_language, query=query, properties=properties,
+                name=name, description=description, wikibase_name=wikibase_name, default_or_language=default_or_language,
+                default_or_type=default_or_type, default_search_language=default_search_language, query=query, properties=properties,
             )
-        save_task(name, query, description, wikibase_name, properties)
+        save_task(name, query, description, wikibase_name, properties, default_or_language=default_or_language,
+                  default_or_type=default_or_type)
         return redirect(url_for("index"))
 
     return render_template(
@@ -504,6 +622,8 @@ def task_new():
         description="",
         query=DEFAULT_SOURCE_QUERY,
         properties=[{"property": "P131", "label": "place"}],
+        default_or_language="eu",
+        default_or_type=""
     )
 
 @app.route("/align")
@@ -526,10 +646,18 @@ def align():
     if not re.fullmatch(r"[a-z]{2,3}", search_lang):
         search_lang = DEFAULT_SEARCH_LANG
 
-    # NEW: mode switch between label search and coordinate search
-    mode = request.args.get("mode", "label")
+    # --- Search mode: "or" (OpenRefine, default) or "geo" (coordinates) -----
+    mode = request.args.get("mode", "or")
     geo_point = current.get("geo", "")
     has_geo = bool(geo_point and geo_point.strip().startswith("Point("))
+
+    # OpenRefine parameters
+    or_lang = request.args.get("or_lang", task.get("default_or_language", "eu")).strip().lower()
+    if not re.fullmatch(r"[a-z]{2,3}", or_lang):
+        or_lang = "eu"
+    or_type = request.args.get("or_type", task.get("default_or_type", "")).strip()
+    if or_type and not re.fullmatch(r"Q\d+", or_type):
+        or_type = ""
 
     if mode == "geo" and has_geo:
         candidates = get_candidates_by_coordinates(
@@ -540,13 +668,17 @@ def align():
             source_label=default_label,
         )
     else:
-        mode = "label"  # fall back if geo was requested but not available
-        candidates = get_matching_candidates(
+        mode = "or"  # fall back to the default mode
+        candidates = get_candidates_by_openrefine(
             search_string,
-            language=search_lang,
+            language=or_lang,
+            type_qid=or_type,
+            limit=10,
             extra_properties=task.get("wikidata_properties", []),
             source_classes=current.get("classes", ""),
         )
+    task_or_lang_default = task.get("default_or_language", "eu") or "eu"
+    task_or_type_default = task.get("default_or_type", "") or ""
 
     return render_template(
         "align.html",
@@ -555,13 +687,15 @@ def align():
         position=position,
         total=len(sources),
         search_string=search_string,
-        search_lang=search_lang,
-        default_label=default_label,
-        default_lang=DEFAULT_SEARCH_LANG,
         task=task,
         mode=mode,
         has_geo=has_geo,
         geo_point=geo_point,
+        or_lang=or_lang,
+        or_type=or_type,
+        default_label=default_label,
+        task_or_lang_default=task_or_lang_default,
+        task_or_type_default=task_or_type_default,
     )
 
 @app.route("/choose", methods=["POST"])

@@ -25,35 +25,51 @@
         {% endfor %}
       </p>
     </div>
-        <!-- 2a. Search-mode switch (only when the item has coordinates) -->
-    {% if has_geo %}
-      <div class="card span2">
-        {% if mode == "label" %}
-          <p class="meta">
-            This item has coordinates: <code>{{ geo_point }}</code>.
-            <a href="{{ url_for('align', mode='geo') }}">Search Wikidata items within 1 km</a>
-          </p>
+         <!-- Search-mode switch: OpenRefine API (default) / coordinates -->
+        <div class="card span2">
+      <p class="meta">
+        <strong>Search mode:</strong>
+        {% if mode == "or" %}
+          <em>OpenRefine API</em>
         {% else %}
-          <p class="meta">
-            Showing Wikidata items within 1 km of <code>{{ geo_point }}</code>.
-            <a href="{{ url_for('align') }}">Back to label search</a>
-          </p>
+          <a href="{{ url_for('align', search=search_string, or_lang=or_lang, or_type=or_type) }}">OpenRefine API</a>
         {% endif %}
-      </div>
-    {% endif %}
-    <!-- 2. Search form — full width -->
-    <div class="card span2">
-      <form method="get" action="{{ url_for('align') }}">
-        <label for="search"><strong>Search string</strong></label>
-        &nbsp;
-        <label for="lang"><strong>Language</strong></label><br>
-        <input type="text" id="search" name="search" value="{{ search_string }}" style="width: 60%;">
-        <input type="text" id="lang" name="lang" value="{{ search_lang }}" maxlength="3" size="3" style="width: 4em; text-transform: lowercase;">
-        <button type="submit">Update candidates</button>
-        {% if search_string != default_label or search_lang != default_lang %}
-          &nbsp;<a href="{{ url_for('align') }}">reset</a>
+        {% if has_geo %}
+          |
+          {% if mode == "geo" %}
+            <em>coordinates (1 km)</em>
+          {% else %}
+            <a href="{{ url_for('align', mode='geo', search=search_string) }}">coordinates (1 km)</a>
+          {% endif %}
         {% endif %}
-      </form>
+      </p>
+
+      {% if mode == "or" %}
+        <form method="get" action="{{ url_for('align') }}">
+          <input type="hidden" name="mode" value="or">
+          <label for="search"><strong>Search string</strong></label>
+          <input type="text" id="search" name="search" value="{{ search_string }}" style="width: 50%;">
+          &nbsp;
+          <label for="or_lang">Language</label>
+          <input type="text" id="or_lang" name="or_lang"
+                 value="{{ or_lang or task_or_lang_default or 'eu' }}"
+                 maxlength="3" size="3" style="width: 4em; text-transform: lowercase;">
+          &nbsp;
+          <label for="or_type">Type (Q-ID)</label>
+          <input type="text" id="or_type" name="or_type"
+                 value="{{ or_type or task_or_type_default or '' }}"
+                 size="12" placeholder="Q…">
+          <button type="submit">Update candidates</button>
+          {% if search_string != default_label
+                or or_lang != task_or_lang_default
+                or or_type != task_or_type_default %}
+            &nbsp;<a href="{{ url_for('align', mode='or',
+                                       search=search_string,
+                                       or_lang=task_or_lang_default,
+                                       or_type=task_or_type_default) }}">reset to task defaults</a>
+          {% endif %}
+        </form>
+      {% endif %}
     </div>
 
     <!-- 3. Candidates — two columns -->

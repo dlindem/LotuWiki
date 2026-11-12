@@ -18,8 +18,17 @@
       <input type="text" id="wikibase_name" name="wikibase_name" value="{{ wikibase_name }}" size="60">
     </p>
     <p>
-      <label for="default_search_language"><strong>Default language for Wikidata searches <small>(Wikimedia language code, usually two letters)</small></strong></label><br>
-      <input type="text" id="default_search_language" name="default_search_language" value="{{ default_search_language }}" size="60">
+      <label for="default_or_language"><strong>OpenRefine search language</strong></label><br>
+      <input type="text" id="default_or_language" name="default_or_language"
+             value="{{ default_or_language or 'eu' }}" maxlength="3" size="4"
+             style="width: 4em; text-transform: lowercase;">
+      <small class="meta">Two-letter code used in the reconciliation endpoint path (e.g. <code>eu</code>).</small>
+    </p>
+    <p>
+      <label for="default_or_type"><strong>OpenRefine type restriction (optional)</strong></label><br>
+      <input type="text" id="default_or_type" name="default_or_type"
+             value="{{ default_or_type or '' }}" size="12" placeholder="Q839954">
+      <small class="meta">Wikidata Q-ID of a class to restrict results (leave empty for no restriction).</small>
     </p>
     <p>
       <label for="query"><strong>Default SPARQL query</strong></label><br>

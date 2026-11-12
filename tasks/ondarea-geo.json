@@ -2,6 +2,8 @@
   "name": "ondarea-geo",
   "description": "Lists ondare items with missing Wikidata link, with geolocation",
   "wikibase": "ehkultura.wikibase.cloud",
+  "default_or_language": "eu",
+  "default_or_type": "",
   "wikidata_properties": [
     {
       "property": "P131",

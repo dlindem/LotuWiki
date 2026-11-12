@@ -88,7 +88,14 @@
             </p>
           {% endif %}
           {% if cand.itemDescription %}<p class="meta">{{ cand.itemDescription }}</p>{% endif %}
-          <p class="meta" style="font-size:0.8em">rank score: {{ '%.2f' | format(cand._score) }}</p>
+          <p class="meta" style="font-size:0.8em">
+            {% if mode == "or" %}
+              OpenRefine rank: {{ cand._or_rank }} &middot;
+              score: {{ '%g' | format(cand._score) }}
+            {% else %}
+              rank score: {{ '%.2f' | format(cand._score) }}
+            {% endif %}
+          </p>
 
           {% set shown_pairs = [] %}
           <p class="meta">

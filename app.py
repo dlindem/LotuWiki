@@ -304,10 +304,10 @@ GROUP BY ?item ?itemLabel ?itemDescription ?placeLabel ?image
 
     raw = flatten_bindings(run_sparql(WIKIDATA_SPARQL, query))
     prop_keys = [f"x_{e['property']}" for e in valid_props]
-    return _conflate_and_rank(raw, source_classes=source_classes,
-                              prop_keys=prop_keys,
-                              mode="geo",
-                              source_label=source_label)
+    merged = _conflate_and_merge(raw, prop_keys=prop_keys)
+    return _rank_by_local_score(merged, source_classes=source_classes,
+                                prop_keys=prop_keys, mode="geo",
+                                source_label=source_label)
 
 def get_candidates_by_openrefine(querystring: str,
                                  language: str = "eu",
@@ -326,23 +326,25 @@ def get_candidates_by_openrefine(querystring: str,
 
     # The OpenRefine endpoint expects the language in the path, e.g. /eu/api.
     lang = language if re.fullmatch(r"[a-z]{2,3}", language or "") else "eu"
-    endpoint = f"https://openrefine-wikidata.toolforge.org/{lang}/api"
-
+    endpoint = f"https://wikidata-reconciliation.wmcloud.org/{lang}/api"
+    # https://wikidata-reconciliation.wmcloud.org/en/api?query={%20%22query%22:%22Bilbao%22,%20%22limit%22:15,%20%22properties%22%20:%20[%20{%20%22pid%22%20:%20%22P31%22%20,%20%22v%22%20:%20%22Q5%22}%20]%20}
     # Build the reconciliation query. The service accepts a JSON body with a
     # single "query" object (the simple form documented for interactive use).
     payload = {"query": querystring, "limit": limit}
     if type_qid and re.fullmatch(r"Q\d+", type_qid):
-        payload["type"] = type_qid
-
+        payload["properties"] = [{"pid": "P31", "v": type_qid}]
+    print(f"Will ask for: {payload}")
     try:
-        response = requests.get(
-            endpoint,
-            params=payload,
-            headers=HEADERS,
-            timeout=15,
-        )
+        response = requests.get(f"https://wikidata-reconciliation.wmcloud.org/en/api?query=" + json.dumps(payload))
+    #     response = requests.get(
+    #         endpoint,
+    #         params=payload,
+    # #        headers=HEADERS,
+    #         timeout=15,
+    #     )
         response.raise_for_status()
         data = response.json()
+        print(data)
     except Exception:  # noqa: BLE001
         return []
 
@@ -354,7 +356,20 @@ def get_candidates_by_openrefine(querystring: str,
         first = next(iter(data.values()), {})
         results = first.get("result", []) if isinstance(first, dict) else []
 
-    qids = [r.get("id") for r in results if re.fullmatch(r"Q\d+", str(r.get("id", "")))]
+    # Keep the API's score AND its returned order. The order is what breaks
+    # ties: several candidates can share score 100, but only one is first.
+    or_scores: dict[str, float] = {}
+    or_order: dict[str, int] = {}
+    for idx, r in enumerate(results):
+        qid = r.get("id")
+        if re.fullmatch(r"Q\d+", str(qid or "")):
+            try:
+                or_scores[qid] = float(r.get("score", 0.0))
+            except (TypeError, ValueError):
+                or_scores[qid] = 0.0
+            or_order.setdefault(qid, idx)  # first occurrence wins
+
+    qids = list(or_scores.keys())
     if not qids:
         return []
 
@@ -415,8 +430,8 @@ def get_candidates_by_openrefine(querystring: str,
 
     raw = flatten_bindings(run_sparql(WIKIDATA_SPARQL, query))
     prop_keys = [f"x_{e['property']}" for e in valid_props]
-    return _conflate_and_rank(raw, source_classes=source_classes,
-                              prop_keys=prop_keys, mode="label")
+    merged = _conflate_and_merge(raw, prop_keys=prop_keys)
+    return _rank_by_openrefine(merged, or_scores, or_order)
 
 def flatten_bindings(bindings):
     """Turn SPARQL bindings into simple dicts keyed by variable name."""
@@ -473,17 +488,25 @@ def _score_candidate(source_classes: str, cand: dict,
 
     return _WEIGHT_CLASS * class_sim + _WEIGHT_COVERAGE * coverage
 
+import re
+
+def _rank_by_openrefine(merged, or_scores, or_order):
+    for cand in merged:
+        raw_item = cand.get("item", "")
+        m = re.search(r"(Q\d+)$", raw_item)
+        qid = m.group(1) if m else raw_item
+        cand["_score"] = or_scores.get(qid, 0.0)
+        cand["_or_pos"] = or_order.get(qid, 10 ** 6)
+    merged.sort(key=lambda c: (-c["_score"], c["_or_pos"]))
+    for i, cand in enumerate(merged):
+        cand["_or_rank"] = i + 1
+    return merged
 
 
-
-def _conflate_and_rank(rows: list[dict], source_classes: str,
-                       prop_keys: list[str],
-                       mode: str = "label",
-                       source_label: str = "") -> list[dict]:
-    """Merge rows sharing a QID, then sort by descending score."""
+def _conflate_and_merge(rows: list[dict],
+                        prop_keys: list[str]) -> list[dict]:
+    """Merge rows sharing a QID; deduplicate multi-valued fields."""
     merged: dict[str, dict] = {}
-
-    # Fields that hold many values and should be unioned, not overwritten.
     multi_fields = ("classes", "subclassOf", "partOf") + tuple(prop_keys)
 
     for row in rows:
@@ -497,15 +520,13 @@ def _conflate_and_rank(rows: list[dict], source_classes: str,
             continue
 
         target = merged[qid]
-        for f in ("itemLabel", "itemDescription", "placeLabel"):
+        for f in ("itemLabel", "itemDescription", "placeLabel", "image"):
             if not target.get(f) and row.get(f):
                 target[f] = row[f]
         for f in multi_fields:
-            # Accumulate raw strings; deduplication happens below.
             if row.get(f):
                 target[f] = (target.get(f, "") + ", " + row[f]).strip(", ")
 
-    # Deduplicate the multi-valued fields (case-insensitive on each piece).
     for cand in merged.values():
         for f in multi_fields:
             pieces = [p.strip() for p in cand.get(f, "").split(",") if p.strip()]
@@ -517,15 +538,18 @@ def _conflate_and_rank(rows: list[dict], source_classes: str,
                     uniq.append(p)
             cand[f] = ", ".join(uniq)
 
-    # Score and sort.
+    return list(merged.values())
 
-    scored = []
-    for cand in merged.values():
+def _rank_by_local_score(merged: list[dict],
+                         source_classes: str,
+                         prop_keys: list[str],
+                         mode: str,
+                         source_label: str = "") -> list[dict]:
+    for cand in merged:
         cand["_score"] = _score_candidate(source_classes, cand, prop_keys,
                                           mode=mode, source_label=source_label)
-        scored.append(cand)
-    scored.sort(key=lambda c: (-c["_score"], c.get("itemLabel", "").lower()))
-    return scored
+    merged.sort(key=lambda c: (-c["_score"], c.get("itemLabel", "").lower()))
+    return merged
 
 # ---------------------------------------------------------------------------
 # Routes
@@ -673,7 +697,7 @@ def align():
             search_string,
             language=or_lang,
             type_qid=or_type,
-            limit=10,
+            limit=15,
             extra_properties=task.get("wikidata_properties", []),
             source_classes=current.get("classes", ""),
         )

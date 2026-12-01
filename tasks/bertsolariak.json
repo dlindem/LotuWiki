@@ -1,0 +1,25 @@
+{
+  "name": "bertsolariak",
+  "description": "BDB-ko bertsolariak Wikidatan topatu edo sortzeko",
+  "wikibase": "ehkultura.wikibase.cloud",
+  "default_or_language": "eu",
+  "default_or_type": "Q5",
+  "wikidata_properties": [
+    {
+      "property": "P569",
+      "label": "?birth_date"
+    },
+    {
+      "property": "P19",
+      "label": "?birth_place"
+    },
+    {
+      "property": "P570",
+      "label": "?death_date"
+    },
+    {
+      "property": "P20",
+      "label": "?death_place"
+    }
+  ]
+}

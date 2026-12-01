@@ -1,0 +1,18 @@
+PREFIX ehwb: <https://ehkultura.wikibase.cloud/entity/>
+PREFIX ehdp: <https://ehkultura.wikibase.cloud/prop/direct/>
+PREFIX ehp: <https://ehkultura.wikibase.cloud/prop/>
+PREFIX ehps: <https://ehkultura.wikibase.cloud/prop/statement/>
+PREFIX ehpq: <https://ehkultura.wikibase.cloud/prop/qualifier/>
+PREFIX ehpr: <https://ehkultura.wikibase.cloud/prop/reference/>
+PREFIX ehno: <https://ehkultura.wikibase.cloud/prop/novalue/>
+
+select ?item ?itemLabel ?bdb ?bdb_link ?jaio_urte ?jaio_leku ?herio_urte ?herio_leku
+where {?item ehdp:P3 ehwb:Q202480;
+             ehdp:P69 ?bdb. bind(iri(concat("https://bdb.bertsozale.eus/web/haitzondo/view/",?bdb,"-")) as ?bdb_link)
+       filter not exists {?item ehdp:P1 ?wd.}
+       optional {?item ehp:P19 [ehps:P19 ?jaio_urte; ehpq:P39 ?jaio_leku].}
+       optional {?item ehp:P20 [ehps:P20 ?herio_urte; ehpq:P39 ?herio_leku].}
+       
+ SERVICE wikibase:label { bd:serviceParam wikibase:language "mul,eu,es". }
+ } order by xsd:integer(?bdb)
+ limit 10
